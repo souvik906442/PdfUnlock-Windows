@@ -163,6 +163,8 @@ class App(tk.Tk):
         ttk.Button(bar, text="Open file…", command=self.ask_open).pack(side="left")
         self.save_btn = ttk.Button(bar, text="Save unlocked copy…", command=self.save_copy, state="disabled")
         self.save_btn.pack(side="left", padx=6)
+        self.print_btn = ttk.Button(bar, text="Print…", command=self.print_copy, state="disabled")
+        self.print_btn.pack(side="left")
         self.txt_save_btn = ttk.Button(bar, text="Save", command=lambda: self.save_text())
         self.txt_saveas_btn = ttk.Button(bar, text="Save as…", command=lambda: self.save_text(True))
         self.sep = ttk.Separator(bar, orient="vertical")
@@ -249,6 +251,7 @@ class App(tk.Tk):
         # ---- global shortcuts
         self.bind("<Control-o>", lambda e: self.ask_open())
         self.bind("<Control-s>", lambda e: self.save_copy())
+        self.bind("<Control-p>", lambda e: self.print_copy())
         self.bind("<Control-S>", lambda e: self.save_text(True) if self.mode == "text" else None)
         self.bind("<Control-c>", self.copy_selection)
         self.bind("<Control-a>", self.select_all)
@@ -268,7 +271,7 @@ class App(tk.Tk):
         self.mode = mode
         self.pdf_area.pack_forget()
         self.text_area.pack_forget()
-        for w in (self.save_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
+        for w in (self.save_btn, self.print_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
             w.pack_forget()
         if mode == "text":
             self.text_area.pack(fill="both", expand=True)
@@ -280,6 +283,7 @@ class App(tk.Tk):
         else:
             self.pdf_area.pack(fill="both", expand=True)
             self.save_btn.pack(side="left", padx=6, before=self.sep)
+            self.print_btn.pack(side="left", before=self.sep)
             self.fit_btn.state(["!disabled"])
             self.stamp_chk.pack(side="right", padx=6)
             self.zoom_lbl.config(text=f"{int(self.zoom * 100)}%")
@@ -370,6 +374,7 @@ class App(tk.Tk):
         self.data = data
         self.doc = fitz.open("pdf", data)
         self.save_btn.config(state="normal")
+        self.print_btn.config(state="normal")
         self.canvas.config(cursor="xterm")
         self.fit_mode = True
         self.fit_width()
@@ -406,6 +411,7 @@ class App(tk.Tk):
         self.canvas.delete("all")
         self.canvas.config(cursor="")
         self.save_btn.config(state="disabled")
+        self.print_btn.config(state="disabled")
 
     # ------------------------------------------------------------ text mode
     def open_text(self, path):
@@ -754,6 +760,32 @@ class App(tk.Tk):
             self.status.set(f"Saved: {p}")
         except Exception as e:
             messagebox.showerror(APP, f"Save failed:\n{e}")
+
+    def print_copy(self):
+        """Saves the unlocked copy to a temp folder and opens it in the PC's PDF app, where Ctrl+P prints it."""
+        if self.mode != "pdf" or not self.data:
+            return
+        import tempfile
+        folder = os.path.join(tempfile.gettempdir(), "PdfUnlock-print")
+        try:
+            os.makedirs(folder, exist_ok=True)
+            stem = os.path.splitext(self.src_name)[0]
+            path = None
+            for n in range(1, 20):  # a PDF app may still hold an older copy open
+                cand = os.path.join(folder, f"{stem}_unlocked" + ("" if n == 1 else f"_{n}") + ".pdf")
+                try:
+                    with open(cand, "wb") as f:
+                        f.write(self.data)
+                    path = cand
+                    break
+                except PermissionError:
+                    continue
+            if path is None:
+                raise OSError("couldn't write the temporary copy")
+            os.startfile(path)
+            self.status.set("Opened in your PDF app - press Ctrl+P there to print")
+        except Exception as e:
+            messagebox.showerror(APP, f"Couldn't open for printing:\n{e}\n\nUse 'Save unlocked copy…' and print that file.")
 
     def forget(self):
         if messagebox.askyesno(APP, "Remove all saved passwords from this PC?"):
