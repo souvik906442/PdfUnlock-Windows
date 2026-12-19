@@ -762,30 +762,22 @@ class App(tk.Tk):
             messagebox.showerror(APP, f"Save failed:\n{e}")
 
     def print_copy(self):
-        """Saves the unlocked copy to a temp folder and opens it in the PC's PDF app, where Ctrl+P prints it."""
+        """Opens the print dialog (printer, copies, pages, size, orientation, preview)."""
         if self.mode != "pdf" or not self.data:
             return
-        import tempfile
-        folder = os.path.join(tempfile.gettempdir(), "PdfUnlock-print")
+        cur = 0
         try:
-            os.makedirs(folder, exist_ok=True)
-            stem = os.path.splitext(self.src_name)[0]
-            path = None
-            for n in range(1, 20):  # a PDF app may still hold an older copy open
-                cand = os.path.join(folder, f"{stem}_unlocked" + ("" if n == 1 else f"_{n}") + ".pdf")
-                try:
-                    with open(cand, "wb") as f:
-                        f.write(self.data)
-                    path = cand
-                    break
-                except PermissionError:
-                    continue
-            if path is None:
-                raise OSError("couldn't write the temporary copy")
-            os.startfile(path)
-            self.status.set("Opened in your PDF app - press Ctrl+P there to print")
-        except Exception as e:
-            messagebox.showerror(APP, f"Couldn't open for printing:\n{e}\n\nUse 'Save unlocked copy…' and print that file.")
+            y = self.canvas.canvasy(self.canvas.winfo_height() // 3)
+            for i, top in enumerate(self.page_y):
+                if top <= y:
+                    cur = i
+        except Exception:
+            pass
+        try:
+            import printdlg
+            printdlg.PrintDialog(self, self.data, self.src_name, cur)
+        except ImportError as e:
+            messagebox.showerror(APP, f"Print isn't available in this build:\n{e}")
 
     def forget(self):
         if messagebox.askyesno(APP, "Remove all saved passwords from this PC?"):
