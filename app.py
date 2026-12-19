@@ -165,6 +165,8 @@ class App(tk.Tk):
         self.save_btn.pack(side="left", padx=6)
         self.print_btn = ttk.Button(bar, text="Print…", command=self.print_copy, state="disabled")
         self.print_btn.pack(side="left")
+        self.conv_btn = ttk.Button(bar, text="Convert…", command=self.send_to_converter, state="disabled")
+        self.conv_btn.pack(side="left", padx=6)
         self.txt_save_btn = ttk.Button(bar, text="Save", command=lambda: self.save_text())
         self.txt_saveas_btn = ttk.Button(bar, text="Save as…", command=lambda: self.save_text(True))
         self.sep = ttk.Separator(bar, orient="vertical")
@@ -271,7 +273,7 @@ class App(tk.Tk):
         self.mode = mode
         self.pdf_area.pack_forget()
         self.text_area.pack_forget()
-        for w in (self.save_btn, self.print_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
+        for w in (self.save_btn, self.print_btn, self.conv_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
             w.pack_forget()
         if mode == "text":
             self.text_area.pack(fill="both", expand=True)
@@ -284,6 +286,7 @@ class App(tk.Tk):
             self.pdf_area.pack(fill="both", expand=True)
             self.save_btn.pack(side="left", padx=6, before=self.sep)
             self.print_btn.pack(side="left", before=self.sep)
+            self.conv_btn.pack(side="left", padx=6, before=self.sep)
             self.fit_btn.state(["!disabled"])
             self.stamp_chk.pack(side="right", padx=6)
             self.zoom_lbl.config(text=f"{int(self.zoom * 100)}%")
@@ -375,6 +378,7 @@ class App(tk.Tk):
         self.doc = fitz.open("pdf", data)
         self.save_btn.config(state="normal")
         self.print_btn.config(state="normal")
+        self.conv_btn.config(state="normal")
         self.canvas.config(cursor="xterm")
         self.fit_mode = True
         self.fit_width()
@@ -412,6 +416,7 @@ class App(tk.Tk):
         self.canvas.config(cursor="")
         self.save_btn.config(state="disabled")
         self.print_btn.config(state="disabled")
+        self.conv_btn.config(state="disabled")
 
     # ------------------------------------------------------------ text mode
     def open_text(self, path):
@@ -778,6 +783,74 @@ class App(tk.Tk):
             printdlg.PrintDialog(self, self.data, self.src_name, cur)
         except ImportError as e:
             messagebox.showerror(APP, f"Print isn't available in this build:\n{e}")
+
+    # ------------------------------------------------------------ Converter hand-off
+    CONVERTER_APPID = "{B7E2C1A4-5D3F-4E8A-9C61-0F2A7D4B8E13}"   # AppId of the Offline Converter installer
+
+    def _converter_cfg(self):
+        base = os.environ.get("APPDATA") or os.path.expanduser("~/.config")
+        return os.path.join(base, "PdfUnlock", "converter_path.txt")
+
+    def _find_converter(self):
+        """Finds Converter.exe: remembered path, installer registry entry, usual folders."""
+        cands = []
+        try:
+            with open(self._converter_cfg(), encoding="utf-8") as f:
+                cands.append(f.read().strip())
+        except OSError:
+            pass
+        try:
+            import winreg
+            key = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + self.CONVERTER_APPID + "_is1"
+            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(hive, key) as k:
+                        loc, _ = winreg.QueryValueEx(k, "InstallLocation")
+                        cands.append(os.path.join(loc, "Converter.exe"))
+                except OSError:
+                    pass
+        except ImportError:
+            pass
+        for env in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"):
+            b = os.environ.get(env)
+            if b:
+                cands.append(os.path.join(b, "Programs", "Offline Converter", "Converter.exe"))
+                cands.append(os.path.join(b, "Offline Converter", "Converter.exe"))
+        for c in cands:
+            if c and os.path.isfile(c):
+                return c
+        return None
+
+    def send_to_converter(self):
+        """Saves the unlocked PDF to a temp file and opens it in the Converter app."""
+        if self.mode != "pdf" or not self.data:
+            return
+        exe = self._find_converter()
+        if not exe:
+            messagebox.showinfo(APP, "Converter app wasn't found. Please select Converter.exe.")
+            exe = filedialog.askopenfilename(title="Select Converter.exe",
+                                             filetypes=[("Converter", "Converter.exe"), ("Programs", "*.exe")])
+            if not exe:
+                return
+            try:
+                os.makedirs(os.path.dirname(self._converter_cfg()), exist_ok=True)
+                with open(self._converter_cfg(), "w", encoding="utf-8") as f:
+                    f.write(exe)
+            except OSError:
+                pass
+        try:
+            import tempfile
+            import subprocess
+            d = os.path.join(tempfile.gettempdir(), "PdfUnlock")
+            os.makedirs(d, exist_ok=True)
+            stem = "".join(c if c not in '\\/:*?"<>|' else "_" for c in os.path.splitext(self.src_name)[0])
+            path = os.path.join(d, stem + "_unlocked.pdf")
+            with open(path, "wb") as f:
+                f.write(self.data)
+            subprocess.Popen([exe, path], cwd=os.path.dirname(exe))
+            self.status.set("Opened in Converter")
+        except Exception as e:
+            messagebox.showerror(APP, f"Couldn't open Converter:\n{e}")
 
     def forget(self):
         if messagebox.askyesno(APP, "Remove all saved passwords from this PC?"):
