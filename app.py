@@ -135,6 +135,8 @@ class App(tk.Tk):
         self.data = None          # unlocked PDF bytes
         self.doc = None           # fitz doc of unlocked bytes
         self.zoom = 1.0
+        self.cur_pw = ""           # password that unlocked the open PDF
+        self.hide_stamp = tk.BooleanVar(value=pdfcore.load_hide_stamp())
         self.fit_mode = True
         self.page_y = []          # top y of each page
         self.page_h = []
@@ -174,6 +176,8 @@ class App(tk.Tk):
         self.wrap_var = tk.BooleanVar(value=True)
         self.wrap_chk = ttk.Checkbutton(bar, text="Word wrap", variable=self.wrap_var, command=self._toggle_wrap)
         ttk.Button(bar, text="Forget saved passwords", command=self.forget).pack(side="right")
+        self.stamp_chk = ttk.Checkbutton(bar, text="Hide signature stamp", variable=self.hide_stamp,
+                                         command=self._toggle_stamp)
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
@@ -264,7 +268,7 @@ class App(tk.Tk):
         self.mode = mode
         self.pdf_area.pack_forget()
         self.text_area.pack_forget()
-        for w in (self.save_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk):
+        for w in (self.save_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
             w.pack_forget()
         if mode == "text":
             self.text_area.pack(fill="both", expand=True)
@@ -277,6 +281,7 @@ class App(tk.Tk):
             self.pdf_area.pack(fill="both", expand=True)
             self.save_btn.pack(side="left", padx=6, before=self.sep)
             self.fit_btn.state(["!disabled"])
+            self.stamp_chk.pack(side="right", padx=6)
             self.zoom_lbl.config(text=f"{int(self.zoom * 100)}%")
 
     def _update_title(self):
@@ -340,8 +345,9 @@ class App(tk.Tk):
         self._try(saved or "", from_user=False)
 
     def _try(self, password, from_user):
-        outcome, res = pdfcore.unlock(self.src_path, password)
+        outcome, res = pdfcore.unlock(self.src_path, password, self.hide_stamp.get())
         if outcome == pdfcore.OK:
+            self.cur_pw = password
             if from_user and password:
                 self.store.save(self.fp, password)
                 self.store.save_last(password)
@@ -371,6 +377,21 @@ class App(tk.Tk):
         self._render_visible()
         self.status.set(f"{self.src_name} - {self.doc.page_count} pages "
                         f"(unlocked, original file unchanged) - drag to select text, Ctrl+C to copy")
+
+    def _toggle_stamp(self):
+        """Hide / show the signature stamp: rebuild the unlocked copy with the new choice."""
+        pdfcore.save_hide_stamp(self.hide_stamp.get())
+        if self.mode != "pdf" or not self.src_path or self.data is None:
+            return
+        top = self.canvas.yview()[0]
+        outcome, res = pdfcore.unlock(self.src_path, self.cur_pw, self.hide_stamp.get())
+        if outcome != pdfcore.OK:
+            self.status.set("Couldn't re-open with the new setting")
+            return
+        self._show(res)
+        self.canvas.yview_moveto(top)
+        self._render_visible()
+        self.status.set("Signature stamp hidden" if self.hide_stamp.get() else "Signature stamp shown")
 
     def _clear(self):
         if self.doc:

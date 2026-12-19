@@ -105,6 +105,37 @@ class PasswordStore:
         return self.get(self.LAST)
 
 
+# ------------------------------------------------------------------- settings
+def _settings_path() -> str:
+    base = os.environ.get("APPDATA") or os.path.expanduser("~/.config")
+    return os.path.join(base, "PdfUnlock", "settings.json")
+
+
+def load_hide_stamp() -> bool:
+    """True (default) = the signature stamp is removed from the unlocked copy."""
+    try:
+        with open(_settings_path(), "r", encoding="utf-8") as f:
+            return bool(json.load(f).get("hide_sig_stamp", True))
+    except Exception:
+        return True
+
+
+def save_hide_stamp(value: bool) -> None:
+    try:
+        path = _settings_path()
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:
+            d = {}
+        d["hide_sig_stamp"] = bool(value)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+    except Exception:
+        pass
+
+
 # --------------------------------------------------------------------- unlock
 OK, WRONG, ERROR = "ok", "wrong", "error"
 
@@ -120,7 +151,7 @@ def _remove_sig_stamp(doc) -> None:
         pass  # best effort: never block unlocking
 
 
-def unlock(path: str, password: str):
+def unlock(path: str, password: str, hide_stamp: bool = True):
     """Returns (outcome, unlocked_pdf_bytes_or_error_message)."""
     try:
         doc = fitz.open(path)
@@ -128,7 +159,8 @@ def unlock(path: str, password: str):
             if doc.needs_pass:
                 if not doc.authenticate(password):
                     return WRONG, None
-            _remove_sig_stamp(doc)
+            if hide_stamp:
+                _remove_sig_stamp(doc)
             data = doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE, garbage=3, deflate=True)
         finally:
             doc.close()
