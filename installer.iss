@@ -3,7 +3,7 @@
 [Setup]
 AppId={{6F2B1C7E-3A54-4D0B-9C1F-5D8E7A1B2C34}
 AppName=PDF Unlock
-AppVersion=1.1
+AppVersion=1.2
 AppPublisher=PdfUnlock
 DefaultDirName={autopf}\PdfUnlock
 DefaultGroupName=PDF Unlock
@@ -45,6 +45,29 @@ Root: HKCU; Subkey: "Software\Classes\PdfUnlock.pdf\shell\open\command"; ValueTy
 Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.pdf"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\shell\open\command"; ValueType: string; ValueData: """{app}\PdfUnlock.exe"" ""%1"""; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
+; Pictures: "Open with" list (no PDF thumbnail handler for these)
+Root: HKCU; Subkey: "Software\Classes\PdfUnlock.image"; ValueType: string; ValueName: ""; ValueData: "Picture (PDF Unlock)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\PdfUnlock.image\shell\open\command"; ValueType: string; ValueData: """{app}\PdfUnlock.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".jpg"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".jpeg"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".png"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".webp"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".gif"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".bmp"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.tif\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".tif"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.tiff\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".tiff"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.heic\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".heic"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.heif\OpenWithProgids"; ValueType: string; ValueName: "PdfUnlock.image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\PdfUnlock.exe\SupportedTypes"; ValueType: string; ValueName: ".heif"; ValueData: ""
 ; Show up in Settings > Default apps
 Root: HKCU; Subkey: "Software\PdfUnlock\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "PDF Unlock"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\PdfUnlock\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Open and unlock password-protected PDFs"

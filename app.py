@@ -1,5 +1,5 @@
 """PdfUnlock for Windows - open password-protected PDFs, view them, select/copy text,
-save an unlocked copy. Plain-text files (.txt, .log, ...) open in an editable text view."""
+save an unlocked copy. Pictures open in an image viewer with rotate and crop. Plain-text files (.txt, .log, ...) open in an editable text view."""
 import os
 import sys
 import base64
@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import pymupdf as fitz
 
+import imageview
 import pdfcore
 
 APP = "PDF Unlock"
@@ -128,7 +129,7 @@ class App(tk.Tk):
         self.minsize(560, 420)
         self.store = pdfcore.PasswordStore()
 
-        self.mode = "pdf"         # "pdf" (rendered view) or "text" (editable text)
+        self.mode = "pdf"         # "pdf", "text" (editable text) or "image"
         self.src_path = None
         self.src_name = None
         self.fp = None
@@ -169,6 +170,7 @@ class App(tk.Tk):
         self.conv_btn.pack(side="left", padx=6)
         self.txt_save_btn = ttk.Button(bar, text="Save", command=lambda: self.save_text())
         self.txt_saveas_btn = ttk.Button(bar, text="Save as…", command=lambda: self.save_text(True))
+        self.img_save_btn = ttk.Button(bar, text="Save as…", command=self.save_image)
         self.sep = ttk.Separator(bar, orient="vertical")
         self.sep.pack(side="left", fill="y", padx=6)
         ttk.Button(bar, text="−", width=3, command=lambda: self.zoom_by(1 / 1.2)).pack(side="left")
@@ -210,7 +212,10 @@ class App(tk.Tk):
         tsb.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
 
-        self.status = tk.StringVar(value="Open a PDF or text file to start (Ctrl+O)")
+        # ---- image viewer
+        self.viewer = imageview.ImageViewer(body, self._image_changed, self.set_wallpaper, bg=BG)
+
+        self.status = tk.StringVar(value="Open a PDF, picture or text file to start (Ctrl+O)")
         ttk.Label(self, textvariable=self.status, anchor="w", padding=(8, 3)).pack(fill="x")
 
         # ---- context menus
@@ -251,6 +256,10 @@ class App(tk.Tk):
         t.bind("<<Modified>>", lambda e: self._update_title())
 
         # ---- global shortcuts
+        for key, fn in (("r", self.viewer.rotate), ("R", self.viewer.rotate),
+                        ("c", self.viewer.start_crop), ("C", self.viewer.start_crop),
+                        ("<Return>", self.viewer.apply_crop), ("<Escape>", self.viewer.cancel_crop)):
+            self.bind(key, lambda e, f=fn: self._image_key(e, f))
         self.bind("<Control-o>", lambda e: self.ask_open())
         self.bind("<Control-s>", lambda e: self.save_copy())
         self.bind("<Control-p>", lambda e: self.print_copy())
@@ -273,7 +282,9 @@ class App(tk.Tk):
         self.mode = mode
         self.pdf_area.pack_forget()
         self.text_area.pack_forget()
-        for w in (self.save_btn, self.print_btn, self.conv_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
+        self.viewer.pack_forget()
+        self.fit_btn.config(text="Fit" if mode == "image" else "Fit width")
+        for w in (self.img_save_btn, self.save_btn, self.print_btn, self.conv_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
             w.pack_forget()
         if mode == "text":
             self.text_area.pack(fill="both", expand=True)
@@ -282,6 +293,12 @@ class App(tk.Tk):
             self.wrap_chk.pack(side="left", padx=6, after=self.fit_btn)
             self.fit_btn.state(["disabled"])
             self.zoom_lbl.config(text=f"{int(self.tzoom * 100)}%")
+        elif mode == "image":
+            self.viewer.pack(fill="both", expand=True)
+            self.img_save_btn.pack(side="left", padx=(6, 0), before=self.sep)
+            self.print_btn.pack(side="left", padx=6, before=self.sep)
+            self.conv_btn.pack(side="left", before=self.sep)
+            self.fit_btn.state(["!disabled"])
         else:
             self.pdf_area.pack(fill="both", expand=True)
             self.save_btn.pack(side="left", padx=6, before=self.sep)
@@ -296,6 +313,8 @@ class App(tk.Tk):
             self.title(APP)
             return
         star = "*" if self.mode == "text" and self.text.edit_modified() else ""
+        if self.mode == "image" and self.viewer.edited:
+            star = "*"
         self.title(f"{star}{self.src_name} - {APP}")
 
     def _on_yscroll(self, a, b):
@@ -317,10 +336,11 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------- opening
     def ask_open(self):
-        exts = " ".join("*" + x for x in [".pdf"] + sorted(TEXT_EXTS))
+        exts = " ".join("*" + x for x in [".pdf"] + sorted(imageview.IMAGE_EXTS) + sorted(TEXT_EXTS))
+        pics = " ".join("*" + x for x in sorted(imageview.IMAGE_EXTS))
         p = filedialog.askopenfilename(
             title="Open file",
-            filetypes=[("PDF and text files", exts), ("PDF files", "*.pdf"),
+            filetypes=[("Supported files", exts), ("PDF files", "*.pdf"), ("Pictures", pics),
                        ("Text files", "*.txt *.log *.md *.csv"), ("All files", "*.*")])
         if p:
             self.open_pdf(p)
@@ -334,6 +354,9 @@ class App(tk.Tk):
             return
         if is_editable_text(path):
             self.open_text(path)
+            return
+        if imageview.is_image(path):
+            self.open_image(path)
             return
         self._clear()
         self._set_mode("pdf")
@@ -412,11 +435,84 @@ class App(tk.Tk):
         self.words.clear()
         self.sel = None
         self._drag_anchor = None
+        self.viewer.clear()
         self.canvas.delete("all")
         self.canvas.config(cursor="")
         self.save_btn.config(state="disabled")
         self.print_btn.config(state="disabled")
         self.conv_btn.config(state="disabled")
+
+    # ----------------------------------------------------------- image mode
+    def open_image(self, path):
+        try:
+            img = imageview.load_image(path)
+        except Exception as e:
+            messagebox.showerror(APP, f"Couldn't open this picture.\n\n{e}")
+            return
+        self._clear()
+        self.src_path = path
+        self.src_name = os.path.basename(path)
+        self._set_mode("image")
+        self.print_btn.config(state="normal")
+        self.conv_btn.config(state="normal")
+        self.update_idletasks()  # the canvas needs its size before fitting
+        self.viewer.show(img)
+        self.viewer.canvas.focus_set()
+        self.status.set(f"{self.src_name} - {img.width} × {img.height} - "
+                        f"mouse wheel or double-click to zoom, drag to move")
+
+    def _image_changed(self):
+        if self.mode != "image" or self.viewer.img is None:
+            return
+        self.zoom_lbl.config(text=f"{round(self.viewer.scale() * 100)}%")
+        self._update_title()
+        if self.viewer.cropping:
+            self.status.set("Drag the corners or edges, then press Done (Enter)")
+        else:
+            w, h = self.viewer.img.size
+            self.status.set(f"{self.src_name} - {w} × {h}"
+                            + (" - edited, Ctrl+S to save a copy" if self.viewer.edited else ""))
+
+    def _image_key(self, e, action):
+        if self.mode == "image" and e.widget.winfo_toplevel() is self:
+            action()
+
+    def save_image(self):
+        """Saves a copy (original stays untouched unless the user picks it). True if saved."""
+        if self.mode != "image" or self.viewer.img is None:
+            return False
+        name = imageview.edited_name(self.src_name)
+        p = filedialog.asksaveasfilename(
+            title="Save picture", defaultextension=os.path.splitext(name)[1],
+            initialdir=os.path.dirname(self.src_path), initialfile=name,
+            filetypes=[("JPEG", "*.jpg *.jpeg"), ("PNG", "*.png"), ("WebP", "*.webp"),
+                       ("BMP", "*.bmp"), ("TIFF", "*.tif *.tiff")])
+        if not p:
+            return False
+        try:
+            imageview.write_image(self.viewer.img, p)
+        except Exception as e:
+            messagebox.showerror(APP, f"Save failed:\n{e}")
+            return False
+        self.viewer.edited = False
+        self._update_title()
+        self.status.set(f"Saved: {p}")
+        return True
+
+    def set_wallpaper(self):
+        if self.mode != "image" or self.viewer.img is None:
+            return
+        if not messagebox.askokcancel(APP, "Set as desktop wallpaper?\n\nThe part you see on screen is used."):
+            return
+        self.status.set("Setting wallpaper…")
+        self.update_idletasks()
+        try:
+            imageview.set_wallpaper(self.viewer.wallpaper_image(self.winfo_screenwidth(), self.winfo_screenheight()))
+        except Exception as e:
+            self.status.set("Couldn't set wallpaper")
+            messagebox.showerror(APP, f"Couldn't set wallpaper:\n{e}")
+            return
+        self.status.set("Wallpaper set")
 
     # ------------------------------------------------------------ text mode
     def open_text(self, path):
@@ -496,6 +592,11 @@ class App(tk.Tk):
 
     def _confirm_discard(self):
         """True if it's OK to leave the current text file (saved, or user chose not to)."""
+        if self.mode == "image" and self.viewer.edited:
+            r = messagebox.askyesnocancel(APP, f"Save the edited copy of {self.src_name}?")
+            if r is None:
+                return False
+            return self.save_image() if r else True
         if self.mode != "text" or not self.text.edit_modified():
             return True
         r = messagebox.askyesnocancel(APP, f"Save changes to {self.src_name}?")
@@ -519,10 +620,16 @@ class App(tk.Tk):
             self.tzoom = min(max(self.tzoom * f, 0.5), 5.0)
             self.tfont.configure(size=max(6, round(12 * self.tzoom)))
             self.zoom_lbl.config(text=f"{int(self.tzoom * 100)}%")
+        elif self.mode == "image":
+            self.viewer.zoom_by(f)
         else:
             self.set_zoom(self.zoom * f)
 
     def fit_width(self):
+        if self.mode == "image":
+            if not self.viewer.cropping:
+                self.viewer.fit()
+            return
         if not self.doc:
             return
         cw = max(self.canvas.winfo_width() - 24, 100)
@@ -750,6 +857,9 @@ class App(tk.Tk):
         if self.mode == "text":
             self.save_text()
             return
+        if self.mode == "image":
+            self.save_image()
+            return
         if not self.data:
             return
         stem = os.path.splitext(self.src_name)[0]
@@ -768,19 +878,22 @@ class App(tk.Tk):
 
     def print_copy(self):
         """Opens the print dialog (printer, copies, pages, size, orientation, preview)."""
-        if self.mode != "pdf" or not self.data:
+        if self.mode == "image" and self.viewer.img is not None:
+            pass
+        elif self.mode != "pdf" or not self.data:
             return
         cur = 0
         try:
             y = self.canvas.canvasy(self.canvas.winfo_height() // 3)
-            for i, top in enumerate(self.page_y):
+            for i, top in enumerate(self.page_y if self.mode == "pdf" else []):
                 if top <= y:
                     cur = i
         except Exception:
             pass
         try:
             import printdlg
-            printdlg.PrintDialog(self, self.data, self.src_name, cur)
+            data = self.viewer.pdf_bytes() if self.mode == "image" else self.data
+            printdlg.PrintDialog(self, data, self.src_name, cur)
         except ImportError as e:
             messagebox.showerror(APP, f"Print isn't available in this build:\n{e}")
 
@@ -822,8 +935,9 @@ class App(tk.Tk):
         return None
 
     def send_to_converter(self):
-        """Saves the unlocked PDF to a temp file and opens it in the Converter app."""
-        if self.mode != "pdf" or not self.data:
+        """Saves the unlocked PDF (or the picture) to a temp file and opens it in the Converter app."""
+        picture = self.mode == "image" and self.viewer.img is not None
+        if not picture and (self.mode != "pdf" or not self.data):
             return
         exe = self._find_converter()
         if not exe:
@@ -844,9 +958,15 @@ class App(tk.Tk):
             d = os.path.join(tempfile.gettempdir(), "PdfUnlock")
             os.makedirs(d, exist_ok=True)
             stem = "".join(c if c not in '\\/:*?"<>|' else "_" for c in os.path.splitext(self.src_name)[0])
-            path = os.path.join(d, stem + "_unlocked.pdf")
-            with open(path, "wb") as f:
-                f.write(self.data)
+            if not picture:
+                path = os.path.join(d, stem + "_unlocked.pdf")
+                with open(path, "wb") as f:
+                    f.write(self.data)
+            elif self.viewer.edited:
+                path = os.path.join(d, imageview.edited_name(self.src_name))
+                imageview.write_image(self.viewer.img, path)
+            else:
+                path = self.src_path
             subprocess.Popen([exe, path], cwd=os.path.dirname(exe))
             self.status.set("Opened in Converter")
         except Exception as e:

@@ -36,7 +36,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
       - name: Build app (folder build, fast startup)
-        run: pyinstaller --noconfirm --onedir --windowed --name PdfUnlock --icon icon.ico --add-data "icon.png;." --collect-all pymupdf --hidden-import win32print --hidden-import win32ui --hidden-import win32gui --hidden-import win32con --hidden-import PIL.ImageWin --hidden-import PIL.ImageTk app.py
+        run: pyinstaller --noconfirm --onedir --windowed --name PdfUnlock --icon icon.ico --add-data "icon.png;." --collect-all pymupdf --collect-all pillow_heif --hidden-import win32print --hidden-import win32ui --hidden-import win32gui --hidden-import win32con --hidden-import PIL.ImageWin --hidden-import PIL.ImageTk app.py
       - uses: actions/download-artifact@v4
         with:
           name: thumb-dll
