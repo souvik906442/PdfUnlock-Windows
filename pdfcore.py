@@ -159,6 +159,13 @@ def unlock(path: str, password: str, hide_stamp: bool = True):
             if doc.needs_pass:
                 if not doc.authenticate(password):
                     return WRONG, None
+            # nothing to unlock and no signature: keep the file as it is, which opens much faster
+            if (doc.is_pdf and not doc.needs_pass and not doc.is_repaired
+                    and not (doc.metadata or {}).get("encryption") and doc.get_sigflags() <= 0):
+                with open(path, "rb") as f:
+                    raw = f.read()
+                if b"/ByteRange" not in raw:      # a signature the form flags don't mention
+                    return OK, raw
             if hide_stamp:
                 _remove_sig_stamp(doc)
             data = doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE, garbage=3, deflate=True)

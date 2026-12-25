@@ -3,7 +3,7 @@
 [Setup]
 AppId={{6F2B1C7E-3A54-4D0B-9C1F-5D8E7A1B2C34}
 AppName=PDF Unlock
-AppVersion=1.2
+AppVersion=1.3
 AppPublisher=PdfUnlock
 DefaultDirName={autopf}\PdfUnlock
 DefaultGroupName=PDF Unlock

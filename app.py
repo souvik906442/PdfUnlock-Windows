@@ -1,5 +1,6 @@
 """PdfUnlock for Windows - open password-protected PDFs, view them, select/copy text,
-save an unlocked copy. Pictures open in an image viewer with rotate and crop. Plain-text files (.txt, .log, ...) open in an editable text view."""
+save an unlocked copy, search in the text (with OCR for scans). Pictures open in an image
+viewer with rotate, crop and a photo editor; a gallery shows folders of pictures. Plain-text files (.txt, .log, ...) open in an editable text view."""
 import os
 import sys
 import base64
@@ -12,10 +13,14 @@ import pymupdf as fitz
 
 import imageview
 import pdfcore
+import pdfsearch
+import recycle
 
 APP = "PDF Unlock"
 BG = "#e9e9ee"
 SEL_COLOR = "#2f7bff"
+HIT_COLOR = "#ffe100"      # search results
+HIT_NOW_COLOR = "#ff8a00"  # the current one
 
 # Files with these extensions open in the editable text view
 TEXT_EXTS = {
@@ -147,6 +152,12 @@ class App(tk.Tk):
         self.words = {}           # page index -> list of words (for selecting / copying)
         self.sel = None           # ((page, word), (page, word)) current selection
         self._drag_anchor = None
+        self.pdf_text = None      # pdfsearch.PdfText of the open PDF
+        self.hits = []            # [(page, [boxes])]
+        self.hit_now = -1
+        self._searched = None     # (query, ocr) of the results shown
+        self._search_job = None
+        self.gallery_win = None
 
         self.tzoom = 1.0          # text view zoom
         self.t_enc = "utf-8"
@@ -162,6 +173,10 @@ class App(tk.Tk):
         bar = ttk.Frame(self, padding=(8, 6))
         bar.pack(fill="x")
         ttk.Button(bar, text="Open file…", command=self.ask_open).pack(side="left")
+        ttk.Button(bar, text="Gallery", command=self.show_gallery).pack(side="left", padx=(6, 0))
+        self.search_btn = ttk.Button(bar, text="Search", command=self.open_search, state="disabled")
+        self.edit_btn = ttk.Button(bar, text="Edit…", command=self.edit_image)
+        self.del_btn = ttk.Button(bar, text="Delete file", command=self.delete_file, state="disabled")
         self.save_btn = ttk.Button(bar, text="Save unlocked copy…", command=self.save_copy, state="disabled")
         self.save_btn.pack(side="left", padx=6)
         self.print_btn = ttk.Button(bar, text="Print…", command=self.print_copy, state="disabled")
@@ -185,8 +200,24 @@ class App(tk.Tk):
         self.stamp_chk = ttk.Checkbutton(bar, text="Hide signature stamp", variable=self.hide_stamp,
                                          command=self._toggle_stamp)
 
+        # ---- search bar (Ctrl+F), shown under the toolbar
+        self.search_bar = ttk.Frame(self, padding=(8, 0, 8, 6))
+        self.query = tk.StringVar()
+        self.query_box = ttk.Entry(self.search_bar, textvariable=self.query, width=34)
+        self.query_box.pack(side="left")
+        self.count_lbl = ttk.Label(self.search_bar, text="", width=16, anchor="center")
+        self.count_lbl.pack(side="left")
+        ttk.Button(self.search_bar, text="▲", width=3, command=lambda: self.step_hit(-1)).pack(side="left")
+        ttk.Button(self.search_bar, text="▼", width=3, command=lambda: self.step_hit(1)).pack(side="left", padx=4)
+        ttk.Button(self.search_bar, text="Search with OCR", command=lambda: self.search(ocr=True)).pack(side="left")
+        ttk.Button(self.search_bar, text="✕", width=3, command=self.close_search).pack(side="right")
+        self.query_box.bind("<Return>", lambda e: self._search_key(1))
+        self.query_box.bind("<Shift-Return>", lambda e: self._search_key(-1))
+        self.query_box.bind("<Escape>", lambda e: (self.close_search(), "break")[1])
+
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
+        self.body = body
 
         # ---- PDF / rendered view
         self.pdf_area = ttk.Frame(body)
@@ -261,6 +292,9 @@ class App(tk.Tk):
                         ("<Return>", self.viewer.apply_crop), ("<Escape>", self.viewer.cancel_crop)):
             self.bind(key, lambda e, f=fn: self._image_key(e, f))
         self.bind("<Control-o>", lambda e: self.ask_open())
+        self.bind("<Control-f>", lambda e: self.open_search())
+        self.bind("<F3>", lambda e: self.step_hit(1))
+        self.bind("<Shift-F3>", lambda e: self.step_hit(-1))
         self.bind("<Control-s>", lambda e: self.save_copy())
         self.bind("<Control-p>", lambda e: self.print_copy())
         self.bind("<Control-S>", lambda e: self.save_text(True) if self.mode == "text" else None)
@@ -284,12 +318,13 @@ class App(tk.Tk):
         self.text_area.pack_forget()
         self.viewer.pack_forget()
         self.fit_btn.config(text="Fit" if mode == "image" else "Fit width")
-        for w in (self.img_save_btn, self.save_btn, self.print_btn, self.conv_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
+        for w in (self.search_btn, self.edit_btn, self.del_btn, self.img_save_btn, self.save_btn, self.print_btn, self.conv_btn, self.txt_save_btn, self.txt_saveas_btn, self.wrap_chk, self.stamp_chk):
             w.pack_forget()
         if mode == "text":
             self.text_area.pack(fill="both", expand=True)
             self.txt_save_btn.pack(side="left", padx=(6, 0), before=self.sep)
             self.txt_saveas_btn.pack(side="left", padx=6, before=self.sep)
+            self.del_btn.pack(side="left", before=self.sep)
             self.wrap_chk.pack(side="left", padx=6, after=self.fit_btn)
             self.fit_btn.state(["disabled"])
             self.zoom_lbl.config(text=f"{int(self.tzoom * 100)}%")
@@ -298,12 +333,16 @@ class App(tk.Tk):
             self.img_save_btn.pack(side="left", padx=(6, 0), before=self.sep)
             self.print_btn.pack(side="left", padx=6, before=self.sep)
             self.conv_btn.pack(side="left", before=self.sep)
+            self.edit_btn.pack(side="left", padx=6, before=self.sep)
+            self.del_btn.pack(side="left", before=self.sep)
             self.fit_btn.state(["!disabled"])
         else:
             self.pdf_area.pack(fill="both", expand=True)
             self.save_btn.pack(side="left", padx=6, before=self.sep)
             self.print_btn.pack(side="left", before=self.sep)
             self.conv_btn.pack(side="left", padx=6, before=self.sep)
+            self.search_btn.pack(side="left", before=self.sep)
+            self.del_btn.pack(side="left", padx=6, before=self.sep)
             self.fit_btn.state(["!disabled"])
             self.stamp_chk.pack(side="right", padx=6)
             self.zoom_lbl.config(text=f"{int(self.zoom * 100)}%")
@@ -398,7 +437,11 @@ class App(tk.Tk):
 
     def _show(self, data):
         self.data = data
+        self.close_search()
         self.doc = fitz.open("pdf", data)
+        self.pdf_text = pdfsearch.PdfText(self.doc)
+        self.search_btn.config(state="normal")
+        self.del_btn.config(state="normal")
         self.save_btn.config(state="normal")
         self.print_btn.config(state="normal")
         self.conv_btn.config(state="normal")
@@ -426,6 +469,10 @@ class App(tk.Tk):
         self.status.set("Signature stamp hidden" if self.hide_stamp.get() else "Signature stamp shown")
 
     def _clear(self):
+        self.close_search()
+        self.pdf_text = None
+        self.search_btn.config(state="disabled")
+        self.del_btn.config(state="disabled")
         if self.doc:
             self.doc.close()
         self.doc = None
@@ -453,6 +500,7 @@ class App(tk.Tk):
         self.src_path = path
         self.src_name = os.path.basename(path)
         self._set_mode("image")
+        self.del_btn.config(state="normal")
         self.print_btn.config(state="normal")
         self.conv_btn.config(state="normal")
         self.update_idletasks()  # the canvas needs its size before fitting
@@ -536,6 +584,7 @@ class App(tk.Tk):
         self.src_name = os.path.basename(path)
         self.t_enc, self.t_nl = enc, nl
         self._set_mode("text")
+        self.del_btn.config(state="normal")
         self.text.delete("1.0", "end")
         self.text.insert("1.0", text)
         self.text.edit_reset()
@@ -677,6 +726,7 @@ class App(tk.Tk):
             self.canvas.create_rectangle(x0, self.page_y[i], x0 + self.page_w[i], self.page_y[i] + self.page_h[i],
                                          fill="white", outline="#bbb", tags=f"bg{i}")
         self._draw_sel()
+        self._draw_hits()
 
     def _render_visible(self):
         if not self.doc or not self.page_y:
@@ -698,6 +748,7 @@ class App(tk.Tk):
             elif not vis and i in self.items:  # free memory for far-away pages
                 self.canvas.delete(self.items.pop(i))
                 self.images.pop(i, None)
+        self.canvas.tag_raise("hit")
         self.canvas.tag_raise("sel")
 
     # --------------------------------------------------- select & copy text
@@ -827,6 +878,8 @@ class App(tk.Tk):
         self._draw_sel()
 
     def select_all(self, _e=None):
+        if _e is not None and _e.widget is self.query_box:
+            return
         if self.mode != "pdf" or not self.doc:
             return
         first = last = None
@@ -841,6 +894,8 @@ class App(tk.Tk):
         return "break"
 
     def copy_selection(self, _e=None):
+        if _e is not None and _e.widget is self.query_box:
+            return
         if self.mode != "pdf" or not self.doc or not self.sel:
             return
         t = self._sel_text()
@@ -851,6 +906,169 @@ class App(tk.Tk):
         self.update()
         self.status.set(f"Copied {len(t)} characters")
         return "break"
+
+    # -------------------------------------------------------------- search
+    def open_search(self):
+        if self.mode != "pdf" or not self.doc:
+            return
+        self.search_bar.pack(fill="x", before=self.body)
+        self.query_box.focus_set()
+        self.query_box.select_range(0, "end")
+
+    def close_search(self):
+        self._stop_search()
+        self.search_bar.pack_forget()
+        self.hits, self.hit_now, self._searched = [], -1, None
+        self.count_lbl.config(text="")
+        self.canvas.delete("hit")
+
+    def _stop_search(self):
+        if self._search_job is not None:
+            self.after_cancel(self._search_job)
+            self._search_job = None
+
+    def _search_key(self, step):
+        q = self.query.get().strip()
+        if self._searched and self._searched[0] == q and (self.hits or self._search_job is not None):
+            self.step_hit(step)
+        else:
+            self.search()
+        return "break"
+
+    def search(self, ocr=False):
+        """Goes through the pages one by one, so the window stays usable and results appear early."""
+        q = self.query.get().strip()
+        if self.mode != "pdf" or not self.doc or not q:
+            return
+        if ocr and not os.path.isdir(resource_path("tessdata")):
+            messagebox.showerror(APP, "OCR language files are missing from this build.")
+            return
+        self._stop_search()
+        self.hits, self.hit_now, self._searched = [], -1, (q, ocr)
+        self.canvas.delete("hit")
+        self._search_page(q, ocr, 0)
+
+    def _search_page(self, q, ocr, i):
+        total = self.doc.page_count
+        if i >= total:
+            self._search_job = None
+            if not self.hits:
+                self.count_lbl.config(text="Not found")
+                self.status.set("Not found" + ("" if ocr else " - for scanned pages try \"Search with OCR\""))
+            else:
+                self.status.set(f"{len(self.hits)} results")
+            return
+        if ocr:
+            self.status.set(f"Reading page {i + 1} of {total} with OCR… (✕ to stop)")
+            self.update_idletasks()
+        try:
+            boxes = self.pdf_text.find(i, q, ocr)
+        except Exception as e:
+            self._search_job = None
+            self.status.set(f"Search failed: {e}")
+            return
+        if boxes:
+            self.hits.extend((i, b) for b in boxes)
+            if self.hit_now < 0:
+                self.hit_now = 0
+                self._scroll_to_hit()
+            self._draw_hits()
+        if self.hits:
+            self.count_lbl.config(text=f"{self.hit_now + 1} of {len(self.hits)}")
+        else:
+            self.count_lbl.config(text=f"page {i + 1}/{total}")
+        self._search_job = self.after(10 if ocr else 1, self._search_page, q, ocr, i + 1)
+
+    def step_hit(self, step):
+        if not self.hits:
+            return
+        self.hit_now = (self.hit_now + step) % len(self.hits)
+        self.count_lbl.config(text=f"{self.hit_now + 1} of {len(self.hits)}")
+        self._scroll_to_hit()
+        self._draw_hits()
+
+    def _hit_rect(self, page, box):
+        """A box in page coordinates -> canvas coordinates."""
+        r = fitz.Rect(box) * self.doc[page].rotation_matrix
+        r.normalize()
+        ox = (self._cw - self.page_w[page]) // 2
+        oy, z = self.page_y[page], self.zoom
+        return ox + r.x0 * z, oy + r.y0 * z, ox + r.x1 * z, oy + r.y1 * z
+
+    def _scroll_to_hit(self):
+        page, boxes = self.hits[self.hit_now]
+        x0, y0, _x1, _y1 = self._hit_rect(page, boxes[0])
+        region = [float(v) for v in str(self.canvas.cget("scrollregion")).split()]
+        self.canvas.yview_moveto(max(0, y0 - self.canvas.winfo_height() / 3) / region[3])
+        self.canvas.xview_moveto(max(0, x0 - self.canvas.winfo_width() / 2) / region[2])
+        self._render_visible()
+
+    def _draw_hits(self):
+        self.canvas.delete("hit")
+        if not self.doc or not self.page_y:
+            return
+        for n, (page, boxes) in enumerate(self.hits):
+            now = n == self.hit_now
+            for b in boxes:
+                self.canvas.create_rectangle(*self._hit_rect(page, b), tags="hit",
+                                             fill=HIT_NOW_COLOR if now else HIT_COLOR,
+                                             outline=HIT_NOW_COLOR if now else "",
+                                             stipple="gray50")
+        self.canvas.tag_raise("hit")
+
+    # ------------------------------------------------- gallery, edit, delete
+    def show_gallery(self):
+        if self.gallery_win is not None and self.gallery_win.winfo_exists():
+            self.gallery_win.deiconify()
+            self.gallery_win.lift()
+            return
+        import gallery          # loaded only when used, so start-up stays quick
+        start = os.path.dirname(self.src_path) if self.mode == "image" and self.src_path else None
+        self.gallery_win = gallery.Gallery(self, self._open_from_gallery, self._files_deleted, start)
+
+    def _open_from_gallery(self, path):
+        self.deiconify()
+        self.lift()
+        self.open_pdf(path)
+
+    def _files_deleted(self, paths):
+        if self.src_path and os.path.abspath(self.src_path) in {os.path.abspath(p) for p in paths}:
+            self._close_file()
+
+    def _close_file(self):
+        """Back to the empty window."""
+        if self.mode == "text":
+            self.text.delete("1.0", "end")
+            self.text.edit_modified(False)
+        self._clear()
+        self.src_path = self.src_name = self.fp = None
+        self._set_mode("pdf")
+        self._update_title()
+        self.status.set("Open a PDF, picture or text file to start (Ctrl+O)")
+
+    def delete_file(self):
+        if not self.src_path or not os.path.isfile(self.src_path):
+            return
+        if not messagebox.askyesno(APP, f"Move {self.src_name} to the Recycle Bin?"):
+            return
+        try:
+            recycle.to_recycle_bin([self.src_path])
+        except Exception as e:
+            messagebox.showerror(APP, f"Delete failed:\n{e}")
+            return
+        name = self.src_name
+        self._close_file()
+        self.status.set(f"{name} moved to the Recycle Bin")
+
+    def edit_image(self):
+        if self.mode != "image" or self.viewer.img is None:
+            return
+        if self.viewer.cropping:
+            self.viewer.cancel_crop()
+        import photoeditor      # brings numpy, so loaded only when used
+        editor = photoeditor.PhotoEditor(self, self.viewer.img)
+        if editor.result is not None:
+            self.viewer._replace(editor.result)
 
     # ------------------------------------------------------------- actions
     def save_copy(self):

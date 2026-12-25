@@ -35,8 +35,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+      - name: Download OCR language files (Bengali and English)
+        shell: bash
+        run: |
+          mkdir tessdata
+          for lang in ben eng; do
+            curl -fL --retry 3 -o tessdata/$lang.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/$lang.traineddata
+          done
       - name: Build app (folder build, fast startup)
-        run: pyinstaller --noconfirm --onedir --windowed --name PdfUnlock --icon icon.ico --add-data "icon.png;." --collect-all pymupdf --collect-all pillow_heif --hidden-import win32print --hidden-import win32ui --hidden-import win32gui --hidden-import win32con --hidden-import PIL.ImageWin --hidden-import PIL.ImageTk app.py
+        run: pyinstaller --noconfirm --onedir --windowed --name PdfUnlock --icon icon.ico --add-data "icon.png;." --add-data "tessdata;tessdata" --hidden-import win32com.shell.shell --hidden-import win32com.shell.shellcon --collect-all pymupdf --collect-all pillow_heif --hidden-import win32print --hidden-import win32ui --hidden-import win32gui --hidden-import win32con --hidden-import PIL.ImageWin --hidden-import PIL.ImageTk app.py
       - uses: actions/download-artifact@v4
         with:
           name: thumb-dll
